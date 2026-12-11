@@ -175,7 +175,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BUILD_ARGS: |
-        AGY_VERSION=${{ needs.resolve.outputs.antigravity }}
         CLAUDE_CODE_VERSION=${{ needs.resolve.outputs.claude }}
         CODEX_VERSION=${{ needs.resolve.outputs.codex }}
         COPILOT_VERSION=${{ needs.resolve.outputs.copilot }}
@@ -193,6 +192,28 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      # Google's manifest only serves the current Antigravity CLI release, so the
+      # version resolved earlier may already be gone (e.g. when this job is
+      # re-run hours later). Re-resolve it right before building so the build
+      # arg, the downloaded binary and the image label all agree.
+      - name: Resolve antigravity-cli version for build
+        id: agy
+        run: |
+          AMD64=$(curl -fsSL "$AGY_MANIFEST_BASE/linux_amd64.json" | jq -r .version)
+          ARM64=$(curl -fsSL "$AGY_MANIFEST_BASE/linux_arm64.json" | jq -r .version)
+          if [ -z "$AMD64" ] || [ "$AMD64" = "null" ]; then
+            echo "Failed to fetch latest version" >&2
+            exit 1
+          fi
+          if [ "$AMD64" != "$ARM64" ]; then
+            echo "Antigravity CLI versions differ: linux_amd64=$AMD64 linux_arm64=$ARM64" >&2
+            exit 1
+          fi
+          if [ "$AMD64" != "${{ needs.resolve.outputs.antigravity }}" ]; then
+            echo "Antigravity CLI moved from ${{ needs.resolve.outputs.antigravity }} to $AMD64 since resolve; using $AMD64."
+          fi
+          echo "version=$AMD64" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
@@ -260,7 +281,7 @@ jobs:
             ${{ env.BUILD_ARGS }}
             AGY_VERSION=${{ steps.agy.outputs.version }}
           labels: |
-            antigravity_cli_version=${{ needs.resolve.outputs.antigravity }}
+            antigravity_cli_version=${{ steps.agy.outputs.version }}
             claude_code_version=${{ needs.resolve.outputs.claude }}
             codex_version=${{ needs.resolve.outputs.codex }}
             copilot_version=${{ needs.resolve.outputs.copilot }}
